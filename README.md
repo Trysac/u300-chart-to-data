@@ -1,7 +1,6 @@
 # chart-to-data
 
-[![PyPI version](https://img.shields.io/pypi/v/trysac-chart-to-data)](https://pypi.org/project/trysac-chart-to-data/)
-[![License: MIT](https://img.shields.io/pypi/l/trysac-chart-to-data)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/Trysac/u300-chart-to-data/actions/workflows/ci.yml/badge.svg)](https://github.com/Trysac/u300-chart-to-data/actions/workflows/ci.yml)
 
 Recover numbers from raster bar and line chart images by pixel analysis: linear axis calibration, series color matching, bar edges, line sampling and dominant colors
@@ -12,10 +11,12 @@ Data often survives only as a chart image in a report or slide, and retyping it 
 
 ## Install
 
+Not published to PyPI yet. Install it from GitHub:
+
 ```sh
-pip install trysac-chart-to-data
+pip install "git+https://github.com/Trysac/u300-chart-to-data"
 # or
-uv add trysac-chart-to-data
+uv add "git+https://github.com/Trysac/u300-chart-to-data"
 ```
 
 Requires Python 3.10 or newer. No runtime dependencies.
