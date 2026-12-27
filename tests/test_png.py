@@ -131,3 +131,15 @@ def test_low_bit_depth_palette_and_gray_are_unpacked(depth: int) -> None:
     gray = load_image(_png([row], 9, 0, depth=depth))
     step = 255 // (2**depth - 1)
     assert gray.pixels == bytes(v * step for v in values for _ in range(3))
+
+
+@pytest.mark.parametrize(("color_type", "depth"), [(0, 1), (0, 8), (2, 8), (3, 8)])
+def test_empty_transparency_chunk_never_escapes_as_another_error(
+    color_type: int, depth: int
+) -> None:
+    row = bytes(3) if color_type == 2 else bytes(1)
+    data = _png([row], 1, color_type, depth=depth, palette=bytes(3))
+    broken = data.replace(
+        _chunk(b"PLTE", bytes(3)), _chunk(b"tRNS", b"") + _chunk(b"PLTE", bytes(3))
+    )
+    assert load_image(broken).pixels == bytes(3)

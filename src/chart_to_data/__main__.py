@@ -371,7 +371,7 @@ def _load_png(data: bytes, max_pixels: int) -> RgbImage:
         samples = _png_unpack(samples, stride, width, depth)
         if color_type == 0:
             scale = 255 // (2**depth - 1)
-            if b"tRNS" in extra:
+            if extra.get(b"tRNS"):
                 extra[b"tRNS"] = bytes((0, extra[b"tRNS"][-1] * scale & 0xFF))
             samples = bytes(value * scale for value in samples)
     return RgbImage(width, height, _png_to_rgb(samples, color_type, extra))
