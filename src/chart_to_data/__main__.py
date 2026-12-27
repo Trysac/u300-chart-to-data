@@ -1,15 +1,17 @@
 """Recover numeric data from raster bar and line chart images.
 
 This module provides exact, reproducible extraction of values from chart
-images when the axis calibration and series color are known. It parses PNM
-images, calibrates linear axes, finds vertical bars and line series by color
+images when the axis calibration and series color are known. It parses PNM and
+PNG images, calibrates linear axes, finds vertical bars and line series by color
 inside a plot area, and counts dominant colors.
 """
 
 from __future__ import annotations
 
 import logging
+import struct
 import sys
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -229,15 +231,162 @@ def _parse_pnm_header(data: bytes) -> tuple[str, int, int, bytes]:
     return magic, width, height, data[idx:]
 
 
-def load_image(data: bytes, *, max_pixels: int = 25_000_000) -> RgbImage:
-    """Load a PNM image from bytes.
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Samples per pixel of each supported PNG color type.
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 
-    Supports P2 (grayscale ASCII), P3 (RGB ASCII), P5 (grayscale binary),
-    P6 (RGB binary) with maxval exactly 255. P2/P5 are expanded to RGB by
-    replicating the gray value.
+
+def _png_chunks(data: bytes) -> tuple[bytes, dict[bytes, bytes], bytes]:
+    """Split a PNG into its IHDR body, its PLTE/tRNS bodies and the joined IDAT stream."""
+    pos = len(_PNG_SIGNATURE)
+    header = b""
+    extra: dict[bytes, bytes] = {}
+    idat = bytearray()
+    while pos + 12 <= len(data):
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        end = pos + 12 + length
+        if end > len(data):
+            break
+        kind = data[pos + 4 : pos + 8]
+        body = data[pos + 8 : end - 4]
+        if zlib.crc32(kind + body) != int.from_bytes(data[end - 4 : end], "big"):
+            raise ChartError("invalid_image", "PNG chunk CRC mismatch")
+        pos = end
+        if kind == b"IHDR":
+            header = body
+        elif kind in (b"PLTE", b"tRNS"):
+            extra[kind] = body
+        elif kind == b"IDAT":
+            idat += body
+        elif kind == b"IEND":
+            if len(header) != 13 or not idat:
+                raise ChartError("invalid_image", "PNG lacks IHDR or IDAT")
+            return header, extra, bytes(idat)
+    raise ChartError("invalid_image", "Truncated PNG")
+
+
+def _png_unfilter(raw: bytes, stride: int, bpp: int) -> bytes:
+    """Undo the per-row PNG filters and return the sample bytes."""
+    out = bytearray()
+    previous = bytearray(stride)
+    for start in range(0, len(raw), stride + 1):
+        kind = raw[start]
+        if kind > 4:
+            raise ChartError("invalid_image", "Invalid PNG filter type")
+        row = bytearray(raw[start + 1 : start + 1 + stride])
+        for i in range(stride):
+            a = row[i - bpp] if i >= bpp else 0
+            b = previous[i]
+            c = previous[i - bpp] if i >= bpp else 0
+            if kind == 1:
+                row[i] = (row[i] + a) & 0xFF
+            elif kind == 2:
+                row[i] = (row[i] + b) & 0xFF
+            elif kind == 3:
+                row[i] = (row[i] + (a + b) // 2) & 0xFF
+            elif kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                predictor = a if pa <= pb and pa <= pc else b if pb <= pc else c
+                row[i] = (row[i] + predictor) & 0xFF
+        out += row
+        previous = row
+    return bytes(out)
+
+
+def _png_unpack(samples: bytes, stride: int, width: int, depth: int) -> bytes:
+    """Spread 1, 2 or 4-bit samples over one byte each, dropping the row padding."""
+    mask = (1 << depth) - 1
+    out = bytearray()
+    for start in range(0, len(samples), stride):
+        for x in range(width):
+            offset, bit = divmod(x * depth, 8)
+            out.append(samples[start + offset] >> (8 - depth - bit) & mask)
+    return bytes(out)
+
+
+def _png_to_rgb(samples: bytes, color_type: int, extra: dict[bytes, bytes]) -> bytes:
+    """Expand PNG samples to RGB, compositing transparency over white."""
+    if color_type == 2 and b"tRNS" not in extra:
+        return samples
+    palette = extra.get(b"PLTE", b"")
+    trns = extra.get(b"tRNS", b"")
+    step = _PNG_CHANNELS[color_type]
+    out = bytearray()
+    for i in range(0, len(samples), step):
+        pixel = samples[i : i + step]
+        alpha = 255
+        if color_type == 3:
+            index = pixel[0]
+            rgb = palette[index * 3 : index * 3 + 3]
+            if len(rgb) != 3:
+                raise ChartError("invalid_image", "PNG palette index out of range")
+            alpha = trns[index] if index < len(trns) else 255
+        elif color_type in (0, 4):
+            rgb = pixel[:1] * 3
+            if color_type == 4:
+                alpha = pixel[1]
+            elif trns[1:2] == pixel:
+                alpha = 0
+        else:
+            rgb = pixel[:3]
+            if color_type == 6:
+                alpha = pixel[3]
+            elif trns[1::2] == pixel:
+                alpha = 0
+        out += bytes((value * alpha + 255 * (255 - alpha) + 127) // 255 for value in rgb)
+    return bytes(out)
+
+
+def _load_png(data: bytes, max_pixels: int) -> RgbImage:
+    """Decode a non-interlaced PNG of up to 8 bits per sample."""
+    header, extra, idat = _png_chunks(data)
+    width, height, depth, color_type, compression, filtering, interlace = struct.unpack(
+        ">IIBBBBB", header
+    )
+    depths = (1, 2, 4, 8) if color_type in (0, 3) else (8,)
+    if color_type not in _PNG_CHANNELS or depth not in depths:
+        raise ChartError("unsupported_image", "Unsupported PNG color type or bit depth")
+    if compression or filtering or interlace:
+        raise ChartError("unsupported_image", "Interlaced or non-standard PNG is not supported")
+    if width == 0 or height == 0:
+        raise ChartError("invalid_image", "Image dimensions must be positive")
+    if width * height > max_pixels:
+        raise ChartError(
+            "image_too_large",
+            f"Image has {width * height} pixels, exceeding limit {max_pixels}",
+        )
+    stride = (width * _PNG_CHANNELS[color_type] * depth + 7) // 8
+    expected = height * (1 + stride)
+    try:
+        # max_length bounds memory whatever the compressed stream claims.
+        raw = zlib.decompressobj().decompress(idat, expected + 1)
+    except zlib.error as err:
+        raise ChartError("invalid_image", "Corrupt PNG data stream") from err
+    if len(raw) != expected:
+        raise ChartError("invalid_image", "PNG data does not match its dimensions")
+    # Filters work on whole bytes; packed pixels use a distance of one byte.
+    samples = _png_unfilter(raw, stride, _PNG_CHANNELS[color_type] if depth == 8 else 1)
+    if depth < 8:
+        samples = _png_unpack(samples, stride, width, depth)
+        if color_type == 0:
+            scale = 255 // (2**depth - 1)
+            if b"tRNS" in extra:
+                extra[b"tRNS"] = bytes((0, extra[b"tRNS"][-1] * scale & 0xFF))
+            samples = bytes(value * scale for value in samples)
+    return RgbImage(width, height, _png_to_rgb(samples, color_type, extra))
+
+
+def load_image(data: bytes, *, max_pixels: int = 25_000_000) -> RgbImage:
+    """Load a PNM or PNG image from bytes.
+
+    Supports non-interlaced PNG (color types 0, 2, 3, 4 and 6 at 8 bits; gray and
+    palette also at 1, 2 and 4 bits; transparency composited over white), P2 (grayscale
+    ASCII), P3 (RGB ASCII), P5 (grayscale binary), P6 (RGB binary) with maxval exactly
+    255. P2/P5 are expanded to RGB by replicating the gray value.
 
     Args:
-        data: Raw PNM image bytes.
+        data: Raw PNM or PNG image bytes.
         max_pixels: Maximum allowed width*height. Defaults to 25,000,000.
 
     Returns:
@@ -248,6 +397,8 @@ def load_image(data: bytes, *, max_pixels: int = 25_000_000) -> RgbImage:
             maxval, 'image_too_large' if pixel count exceeds max_pixels,
             'invalid_image' for malformed or truncated data.
     """
+    if data.startswith(_PNG_SIGNATURE):
+        return _load_png(data, max_pixels)
     magic, width, height, raster = _parse_pnm_header(data)
     total_pixels = width * height
     if total_pixels > max_pixels:

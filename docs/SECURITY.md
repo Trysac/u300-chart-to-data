@@ -2,7 +2,7 @@
 
 ## Threat model
 
-`trysac-chart-to-data` parses local PNM bytes and does pixel analysis. The library functions do not open files, use the network, evaluate code or deserialize objects. The command line interface reads exactly one file path supplied by the caller.
+`trysac-chart-to-data` parses local PNG and PNM bytes and does pixel analysis. The library functions do not open files, use the network, evaluate code or deserialize objects. The command line interface reads exactly one file path supplied by the caller.
 
 ### Defended
 
@@ -14,7 +14,8 @@
 
 ### Not defended
 
-- **PNG and JPEG decoding**: not provided. Callers must convert images to PNM first.
+- **PNG input**: chunk CRCs are checked, the pixel limit applies before inflating and inflation is bounded by the declared dimensions. The file size itself is not limited: the caller reads the bytes.
+- **JPEG decoding**: not provided. Callers must convert those images first.
 - **Hostile local image files**: the CLI opens the path it is given. Work is bounded by `max_pixels`, but a file within that limit can still consume proportional CPU and memory.
 - **Semantic correctness**: color matching uses the requested RGB color and tolerance. Similar colors, anti-aliased pixels outside the tolerance or a wrong calibration will produce wrong values without an error.
 - **Secrets and untrusted text**: the utility does not handle credentials, does not evaluate expressions and does not deserialize data. Error messages contain no secrets by design, but callers should still avoid passing sensitive text through `ChartError` messages.

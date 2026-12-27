@@ -1,6 +1,6 @@
 """
-Recover numbers from raster bar and line chart images by pixel analysis: linear axis calibration,
-series color matching, bar edges, line sampling and dominant colors
+Recover numbers from PNG and PNM bar and line chart images by pixel analysis: linear axis
+calibration, series color matching, bar edges, line sampling and dominant colors
 """
 
 from __future__ import annotations

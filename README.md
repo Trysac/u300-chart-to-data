@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/Trysac/u300-chart-to-data/actions/workflows/ci.yml/badge.svg)](https://github.com/Trysac/u300-chart-to-data/actions/workflows/ci.yml)
 
-Recover numbers from raster bar and line chart images by pixel analysis: linear axis calibration, series color matching, bar edges, line sampling and dominant colors
+Recover numbers from PNG and PNM bar and line chart images by pixel analysis: linear axis calibration, series color matching, bar edges, line sampling and dominant colors
 
 ## Problem
 
@@ -23,7 +23,7 @@ Requires Python 3.10 or newer. No runtime dependencies.
 
 ## Usage
 
-Input must be a PNM image (P2, P3, P5 or P6 with maxval 255). Convert PNG or JPEG files to PNM first; decoders for those formats are deliberately out of scope.
+Input is a PNG (non-interlaced, up to 8 bits per sample) or PNM image (P2, P3, P5 or P6 with maxval 255). JPEG is not read: convert it first, and expect to raise `tolerance` because JPEG compression shifts colors. 16-bit and interlaced PNG files are rejected with `unsupported_image`.
 
 ```python
 from chart_to_data import Calibration, extract_bars, load_image
@@ -37,7 +37,7 @@ for bar in bars:
 
 ### Public API
 
-- `load_image(data: bytes, *, max_pixels: int = 25_000_000) -> RgbImage` parses P2, P3, P5 and P6 with maxval exactly 255. P2 and P5 are expanded to RGB by repeating the gray value. `RgbImage` is frozen with `width`, `height` and `pixels` (3 bytes per pixel, row-major, row 0 at top).
+- `load_image(data: bytes, *, max_pixels: int = 25_000_000) -> RgbImage` parses PNG (color types gray, RGB, palette, gray+alpha and RGBA; transparency is composited over white) and P2, P3, P5 and P6 with maxval exactly 255. Gray images are expanded to RGB by repeating the gray value. `RgbImage` is frozen with `width`, `height` and `pixels` (3 bytes per pixel, row-major, row 0 at top).
 - `Calibration.from_points((pixel, value), (pixel, value)) -> Calibration` builds a linear axis. `value(pixel)` converts a pixel position to a data value; `pixel(value)` converts a data value to the nearest pixel using round half to even. Identical calibration pixels raise `ChartError` with code `invalid_calibration`.
 - `extract_bars(img, area, y_cal, color, *, tolerance: int = 30, min_bar_width: int = 2) -> list[Bar]` finds vertical bars inside an inclusive `(left, top, right, bottom)` area. Bars are sorted by `left`. A bar at or below the zero row is negative and is measured at its bottom edge; otherwise it is measured at its top edge. `Bar` is frozen with `left`, `right` and `value`.
 - `extract_line(img, area, x_cal, y_cal, color, *, xs: Sequence[float], tolerance: int = 30, max_gap_px: int = 3) -> list[float | None]` samples the mean row of matching pixels per column. A missing column is linearly interpolated from the nearest data columns on both sides when they are at most `max_gap_px` apart; otherwise the result is `None`.
@@ -54,7 +54,7 @@ python -m chart_to_data chart.ppm --area 10,10,90,90 --y 90:0,10:100 --color 1f7
 
 Bar mode prints the CSV header `left,right,value` followed by one line per bar. Line mode uses `--line --x 10:0,90:8 --xs 0,4,8` and prints the header `x,value`; missing values are printed as empty cells. The exit code is 0 when values were found, 1 when nothing was found and 2 for usage, IO or invalid image errors.
 
-Out of scope: logarithmic or date axes, horizontal and stacked bars, pie charts, axis label OCR, PNG and JPEG decoding, and automatic calibration.
+Out of scope: logarithmic or date axes, horizontal and stacked bars, pie charts, axis label OCR, JPEG decoding, and automatic calibration.
 
 ## Why not vision-model extraction
 

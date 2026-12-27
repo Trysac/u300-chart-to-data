@@ -6,8 +6,8 @@ Recover numbers from raster bar and line chart images by pixel analysis: linear 
 
 ## Scope
 
-- In scope: PNM input (P2, P3, P5, P6 with maxval 255); linear axis calibration from two points; vertical bar extraction by color with a minimum width and negative-bar handling; line extraction by color at requested x values with limited interpolation; dominant exact color counting; a command line interface that prints CSV and returns documented exit codes.
-- Out of scope: logarithmic or date axes, horizontal and stacked bars, pie charts, axis label OCR, PNG and JPEG decoding, and automatic calibration.
+- In scope: PNG (non-interlaced, up to 8 bits per sample) and PNM (P2, P3, P5, P6 with maxval 255) input; linear axis calibration from two points; vertical bar extraction by color with a minimum width and negative-bar handling; line extraction by color at requested x values with limited interpolation; dominant exact color counting; a command line interface that prints CSV and returns documented exit codes.
+- Out of scope: logarithmic or date axes, horizontal and stacked bars, pie charts, axis label OCR, JPEG decoding, and automatic calibration.
 
 ## Timeline
 

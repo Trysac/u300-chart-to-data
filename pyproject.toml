@@ -1,7 +1,7 @@
 [project]
 name = "trysac-chart-to-data"
 version = "0.1.0"  # static: generated code may rewrite __init__.py (L35)
-description = "Recover numbers from raster bar and line chart images by pixel analysis: linear axis calibration, series color matching, bar edges, line sampling and dominant colors"
+description = "Recover numbers from PNG and PNM bar and line chart images by pixel analysis: linear axis calibration, series color matching, bar edges, line sampling and dominant colors"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
